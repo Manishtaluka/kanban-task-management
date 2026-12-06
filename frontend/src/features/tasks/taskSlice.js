@@ -1,14 +1,21 @@
+
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "../../services/api";
 
-// Fetch workspaces
+// ========================================
+// FETCH WORKSPACES
+// ========================================
+
 export const fetchWorkspaces = createAsyncThunk(
   "tasks/fetchWorkspaces",
   async (_, { rejectWithValue }) => {
     try {
       const response = await api.get("/workspaces");
 
-      return response.data.workspaces ?? response.data;
+      const workspaces =
+        response.data.workspaces ?? response.data;
+
+      return Array.isArray(workspaces) ? workspaces : [];
     } catch (error) {
       return rejectWithValue(
         error.response?.data?.message ||
@@ -18,7 +25,42 @@ export const fetchWorkspaces = createAsyncThunk(
   }
 );
 
-// Fetch tasks for selected workspace
+// ========================================
+// CREATE WORKSPACE
+// ========================================
+
+export const createWorkspace = createAsyncThunk(
+  "tasks/createWorkspace",
+  async (workspaceData, { rejectWithValue }) => {
+    try {
+      const response = await api.post(
+        "/workspaces",
+        workspaceData
+      );
+
+      const workspace =
+        response.data.workspace ?? response.data;
+
+      if (!workspace?.id) {
+        return rejectWithValue(
+          "Workspace was created, but its ID was not returned by the server"
+        );
+      }
+
+      return workspace;
+    } catch (error) {
+      return rejectWithValue(
+        error.response?.data?.message ||
+        "Failed to create workspace"
+      );
+    }
+  }
+);
+
+// ========================================
+// FETCH TASKS
+// ========================================
+
 export const fetchTasks = createAsyncThunk(
   "tasks/fetchTasks",
   async (workspaceId, { rejectWithValue }) => {
@@ -27,7 +69,9 @@ export const fetchTasks = createAsyncThunk(
         `/workspaces/${workspaceId}/tasks`
       );
 
-      return response.data.tasks ?? response.data;
+      const tasks = response.data.tasks ?? response.data;
+
+      return Array.isArray(tasks) ? tasks : [];
     } catch (error) {
       return rejectWithValue(
         error.response?.data?.message ||
@@ -37,14 +81,17 @@ export const fetchTasks = createAsyncThunk(
   }
 );
 
-// Create task
+// ========================================
+// CREATE TASK
+// ========================================
+
 export const createTask = createAsyncThunk(
   "tasks/createTask",
   async (taskData, { rejectWithValue }) => {
     try {
       const response = await api.post("/tasks", taskData);
 
-      return response.data.task;
+      return response.data.task ?? response.data;
     } catch (error) {
       return rejectWithValue(
         error.response?.data?.message ||
@@ -54,7 +101,10 @@ export const createTask = createAsyncThunk(
   }
 );
 
-// Update task
+// ========================================
+// UPDATE TASK
+// ========================================
+
 export const updateTask = createAsyncThunk(
   "tasks/updateTask",
   async ({ id, updates }, { rejectWithValue }) => {
@@ -64,7 +114,7 @@ export const updateTask = createAsyncThunk(
         updates
       );
 
-      return response.data.task;
+      return response.data.task ?? response.data;
     } catch (error) {
       return rejectWithValue(
         error.response?.data?.message ||
@@ -74,7 +124,10 @@ export const updateTask = createAsyncThunk(
   }
 );
 
-// Delete task
+// ========================================
+// DELETE TASK
+// ========================================
+
 export const deleteTask = createAsyncThunk(
   "tasks/deleteTask",
   async (id, { rejectWithValue }) => {
@@ -91,30 +144,41 @@ export const deleteTask = createAsyncThunk(
   }
 );
 
-// Initial Redux state
+// ========================================
+// INITIAL STATE
+// ========================================
+
 const initialState = {
   tasks: [],
   workspaces: [],
   selectedWorkspaceId: null,
+
+  // Separate loading states
   loading: false,
-  error: null
+  workspacesLoading: false,
+  tasksLoading: false,
+  workspaceCreating: false,
+
+  error: null,
 };
 
-// Task slice
+// ========================================
+// TASK SLICE
+// ========================================
+
 const taskSlice = createSlice({
   name: "tasks",
   initialState,
 
   reducers: {
-
     // Select workspace
     setSelectedWorkspace(state, action) {
-      state.selectedWorkspaceId = action.payload;
+      state.selectedWorkspaceId = action.payload || null;
       state.tasks = [];
       state.error = null;
     },
 
-    // Set complete task list
+    // Replace task list
     setTasks(state, action) {
       state.tasks = action.payload;
     },
@@ -122,7 +186,7 @@ const taskSlice = createSlice({
     // Add task received from Socket.IO
     addTaskFromSocket(state, action) {
       const exists = state.tasks.some(
-        task => task.id === action.payload.id
+        (task) => task.id === action.payload.id
       );
 
       if (!exists) {
@@ -133,7 +197,7 @@ const taskSlice = createSlice({
     // Update task received from Socket.IO
     updateTaskFromSocket(state, action) {
       const index = state.tasks.findIndex(
-        task => task.id === action.payload.id
+        (task) => task.id === action.payload.id
       );
 
       if (index !== -1) {
@@ -143,75 +207,145 @@ const taskSlice = createSlice({
       }
     },
 
-    // Remove task received from Socket.IO
+    // Delete task received from Socket.IO
     removeTaskFromSocket(state, action) {
       state.tasks = state.tasks.filter(
-        task => task.id !== action.payload
+        (task) => task.id !== action.payload
       );
     },
 
-    // Clear task data
+    // Clear data after logout
     clearTaskData(state) {
       state.tasks = [];
       state.workspaces = [];
       state.selectedWorkspaceId = null;
-      state.error = null;
       state.loading = false;
-    }
-
+      state.workspacesLoading = false;
+      state.tasksLoading = false;
+      state.workspaceCreating = false;
+      state.error = null;
+    },
   },
 
-  extraReducers: builder => {
+  // ========================================
+  // ASYNC THUNKS
+  // ========================================
 
+  extraReducers: (builder) => {
     builder
 
-      // Fetch workspaces
-      .addCase(fetchWorkspaces.pending, state => {
+      // ------------------------------------
+      // FETCH WORKSPACES
+      // ------------------------------------
+
+      .addCase(fetchWorkspaces.pending, (state) => {
         state.loading = true;
+        state.workspacesLoading = true;
         state.error = null;
       })
 
       .addCase(fetchWorkspaces.fulfilled, (state, action) => {
         state.loading = false;
+        state.workspacesLoading = false;
+
         state.workspaces = action.payload;
 
-        if (
-          !state.selectedWorkspaceId &&
-          action.payload.length > 0
-        ) {
-          state.selectedWorkspaceId = action.payload[0].id;
+        // Keep current selection if it still exists.
+        const selectedExists = action.payload.some(
+          (workspace) =>
+            workspace.id === state.selectedWorkspaceId
+        );
+
+        // Otherwise select the first available workspace.
+        if (!selectedExists) {
+          state.selectedWorkspaceId =
+            action.payload.length > 0
+              ? action.payload[0].id
+              : null;
+
+          state.tasks = [];
         }
       })
 
       .addCase(fetchWorkspaces.rejected, (state, action) => {
         state.loading = false;
+        state.workspacesLoading = false;
         state.error = action.payload;
       })
 
-      // Fetch tasks
-      .addCase(fetchTasks.pending, state => {
+      // ------------------------------------
+      // CREATE WORKSPACE
+      // ------------------------------------
+
+      .addCase(createWorkspace.pending, (state) => {
+        state.workspaceCreating = true;
+        state.error = null;
+      })
+
+      .addCase(createWorkspace.fulfilled, (state, action) => {
+        state.workspaceCreating = false;
+
+        const workspace = action.payload;
+
+        const exists = state.workspaces.some(
+          (item) => item.id === workspace.id
+        );
+
+        if (!exists) {
+          state.workspaces.push(workspace);
+        }
+
+        // Automatically select newly created workspace.
+        state.selectedWorkspaceId = workspace.id;
+
+        // Clear old workspace tasks.
+        state.tasks = [];
+        state.error = null;
+      })
+
+      .addCase(createWorkspace.rejected, (state, action) => {
+        state.workspaceCreating = false;
+        state.error = action.payload;
+      })
+
+      // ------------------------------------
+      // FETCH TASKS
+      // ------------------------------------
+
+      .addCase(fetchTasks.pending, (state) => {
         state.loading = true;
+        state.tasksLoading = true;
         state.error = null;
       })
 
       .addCase(fetchTasks.fulfilled, (state, action) => {
         state.loading = false;
+        state.tasksLoading = false;
+
         state.tasks = action.payload;
       })
 
       .addCase(fetchTasks.rejected, (state, action) => {
         state.loading = false;
+        state.tasksLoading = false;
         state.error = action.payload;
       })
 
-      // Create task
+      // ------------------------------------
+      // CREATE TASK
+      // ------------------------------------
+
       .addCase(createTask.fulfilled, (state, action) => {
+        const task = action.payload;
+
+        if (!task?.id) return;
+
         const exists = state.tasks.some(
-          task => task.id === action.payload.id
+          (item) => item.id === task.id
         );
 
         if (!exists) {
-          state.tasks.push(action.payload);
+          state.tasks.push(task);
         }
 
         state.error = null;
@@ -221,16 +355,21 @@ const taskSlice = createSlice({
         state.error = action.payload;
       })
 
-      // Update task
+      // ------------------------------------
+      // UPDATE TASK
+      // ------------------------------------
+
       .addCase(updateTask.fulfilled, (state, action) => {
-        if (!action.payload) return;
+        const updatedTask = action.payload;
+
+        if (!updatedTask?.id) return;
 
         const index = state.tasks.findIndex(
-          task => task.id === action.payload.id
+          (task) => task.id === updatedTask.id
         );
 
         if (index !== -1) {
-          state.tasks[index] = action.payload;
+          state.tasks[index] = updatedTask;
         }
       })
 
@@ -238,29 +377,37 @@ const taskSlice = createSlice({
         state.error = action.payload;
       })
 
-      // Delete task
+      // ------------------------------------
+      // DELETE TASK
+      // ------------------------------------
+
       .addCase(deleteTask.fulfilled, (state, action) => {
         state.tasks = state.tasks.filter(
-          task => task.id !== action.payload
+          (task) => task.id !== action.payload
         );
       })
 
       .addCase(deleteTask.rejected, (state, action) => {
         state.error = action.payload;
       });
-
-  }
+  },
 });
 
-// Export actions
+// ========================================
+// EXPORT ACTIONS
+// ========================================
+
 export const {
   setSelectedWorkspace,
   setTasks,
   addTaskFromSocket,
   updateTaskFromSocket,
   removeTaskFromSocket,
-  clearTaskData
+  clearTaskData,
 } = taskSlice.actions;
 
-// Export reducer
+// ========================================
+// EXPORT REDUCER
+// ========================================
+
 export default taskSlice.reducer;
