@@ -28,10 +28,12 @@ app.set("io", io);
 const authRoutes = require("./routes/authRoutes");
 const taskRoutes = require("./routes/taskRoutes");
 const workspaceRoutes = require("./routes/workspaceRoutes");
+const analyticsRoutes = require("./routes/analyticsRoutes");
 
 app.use("/api/auth", authRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/workspaces", workspaceRoutes);
+app.use("/api", analyticsRoutes);
 
 app.get("/", (req, res) => {
   res.send("Kanban API is running");

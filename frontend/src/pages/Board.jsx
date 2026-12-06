@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { DragDropContext } from "@hello-pangea/dnd";
@@ -7,7 +8,7 @@ import {
   fetchTasks,
   updateTask,
   setSelectedWorkspace,
-  setTasks
+  setTasks,
 } from "../features/tasks/taskSlice";
 
 import KanbanColumn from "../components/KanbanColumn";
@@ -22,36 +23,65 @@ export default function Board() {
     tasks,
     workspaces,
     selectedWorkspaceId,
-    loading
-  } = useSelector(state => state.tasks);
+    loading,
+    error,
+  } = useSelector((state) => state.tasks);
 
   const [showModal, setShowModal] = useState(false);
   const [moveError, setMoveError] = useState("");
 
-  // Fetch workspaces when the board loads
+  // ========================================
+  // FETCH WORKSPACES WHEN BOARD LOADS
+  // ========================================
+
   useEffect(() => {
     dispatch(fetchWorkspaces());
   }, [dispatch]);
 
-  // Fetch tasks whenever selected workspace changes
+  // ========================================
+  // FETCH TASKS WHEN WORKSPACE CHANGES
+  // ========================================
+
   useEffect(() => {
     if (selectedWorkspaceId) {
       dispatch(fetchTasks(selectedWorkspaceId));
+    } else {
+      dispatch(setTasks([]));
     }
   }, [dispatch, selectedWorkspaceId]);
 
-  // Group tasks by status and order
-  const groupedTasks = status =>
-    tasks
-      .filter(task => task.status === status)
-      .sort((a, b) => a.order - b.order);
+  // ========================================
+  // HANDLE WORKSPACE SELECTION
+  // ========================================
 
-  // Handle drag and drop
-  const handleDragEnd = async result => {
+  const handleWorkspaceChange = (event) => {
+    const workspaceId = event.target.value;
+
+    dispatch(setSelectedWorkspace(workspaceId));
+    setMoveError("");
+  };
+
+  // ========================================
+  // GROUP TASKS BY STATUS
+  // ========================================
+
+  const groupedTasks = (status) => {
+    return tasks
+      .filter((task) => task.status === status)
+      .sort((a, b) => a.order - b.order);
+  };
+
+  // ========================================
+  // HANDLE DRAG AND DROP
+  // ========================================
+
+  const handleDragEnd = async (result) => {
     const { destination, source, draggableId } = result;
 
+    // Dropped outside a column
     if (!destination) return;
 
+    // No movement
     if (
       destination.droppableId === source.droppableId &&
       destination.index === source.index
@@ -59,38 +89,50 @@ export default function Board() {
       return;
     }
 
-    const previousTasks = tasks.map(task => ({ ...task }));
+    // Save previous state for rollback
+    const previousTasks = tasks.map((task) => ({
+      ...task,
+    }));
 
-    const newTasks = tasks.map(task => ({ ...task }));
+    const newTasks = tasks.map((task) => ({
+      ...task,
+    }));
 
+    // Get source column tasks
     const sourceTasks = newTasks
-      .filter(task => task.status === source.droppableId)
+      .filter((task) => task.status === source.droppableId)
       .sort((a, b) => a.order - b.order);
 
+    // Remove moved task from source column
     const [movedTask] = sourceTasks.splice(source.index, 1);
 
     if (!movedTask) return;
 
+    // Get destination column tasks
     const destinationTasks =
       source.droppableId === destination.droppableId
         ? sourceTasks
         : newTasks
-            .filter(task => task.status === destination.droppableId)
+            .filter(
+              (task) => task.status === destination.droppableId
+            )
             .sort((a, b) => a.order - b.order);
 
+    // Change task status
     movedTask.status = destination.droppableId;
 
+    // Insert at destination position
     destinationTasks.splice(destination.index, 0, movedTask);
 
-    // Update order in affected columns
+    // Update affected columns
     const affectedStatuses = [
       ...new Set([
         source.droppableId,
-        destination.droppableId
-      ])
+        destination.droppableId,
+      ]),
     ];
 
-    affectedStatuses.forEach(status => {
+    affectedStatuses.forEach((status) => {
       const columnTasks =
         status === destination.droppableId
           ? destinationTasks
@@ -98,7 +140,7 @@ export default function Board() {
 
       columnTasks.forEach((task, index) => {
         const existingTask = newTasks.find(
-          item => item.id === task.id
+          (item) => item.id === task.id
         );
 
         if (existingTask) {
@@ -113,36 +155,43 @@ export default function Board() {
     setMoveError("");
 
     try {
-      // Save the moved task on the backend
+      // Save moved task on backend
       await dispatch(
         updateTask({
           id: draggableId,
           updates: {
             status: destination.droppableId,
-            order: destination.index
-          }
+            order: destination.index,
+          },
         })
       ).unwrap();
 
-      // Fetch updated task positions from backend
-      await dispatch(fetchTasks(selectedWorkspaceId)).unwrap();
+      // Fetch canonical task positions from backend
+      await dispatch(
+        fetchTasks(selectedWorkspaceId)
+      ).unwrap();
 
     } catch (error) {
-      // Restore previous board if request fails
+      // Restore previous board if backend request fails
       dispatch(setTasks(previousTasks));
 
       setMoveError(
         typeof error === "string"
           ? error
-          : "Unable to move task. Board restored."
+          : error?.message ||
+              "Unable to move task. Board restored."
       );
     }
   };
 
+  // ========================================
+  // RENDER BOARD
+  // ========================================
+
   return (
     <div className="min-h-screen bg-slate-50 p-4 md:p-8">
 
-      {/* Header */}
+      {/* BOARD HEADER */}
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
 
         <div>
@@ -155,28 +204,42 @@ export default function Board() {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap items-center gap-3">
 
-          {/* Workspace selector */}
+          {/* WORKSPACE SELECTOR */}
           <select
             value={selectedWorkspaceId || ""}
-            onChange={event =>
-              dispatch(setSelectedWorkspace(event.target.value))
-            }
-            className="rounded-lg border bg-white px-3 py-2"
+            onChange={handleWorkspaceChange}
+            disabled={workspaces.length === 0}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 outline-none focus:border-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-100"
           >
-            {workspaces.map(workspace => (
-              <option key={workspace.id} value={workspace.id}>
-                {workspace.name}
+            {workspaces.length === 0 ? (
+              <option value="">
+                No workspace available
               </option>
-            ))}
+            ) : (
+              <>
+                <option value="">
+                  Select workspace
+                </option>
+
+                {workspaces.map((workspace) => (
+                  <option
+                    key={workspace.id}
+                    value={workspace.id}
+                  >
+                    {workspace.name}
+                  </option>
+                ))}
+              </>
+            )}
           </select>
 
-          {/* Add Task */}
+          {/* ADD TASK BUTTON */}
           <button
             onClick={() => setShowModal(true)}
             disabled={!selectedWorkspaceId}
-            className="rounded-lg bg-indigo-600 px-5 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            className="rounded-lg bg-indigo-600 px-5 py-2 font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             + Add Task
           </button>
@@ -184,45 +247,90 @@ export default function Board() {
         </div>
       </div>
 
-      {/* Drag and drop error */}
-      {moveError && (
-        <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
-          {moveError}
-        </p>
+      {/* WORKSPACE LOADING */}
+      {loading && workspaces.length === 0 && (
+        <div className="rounded-lg bg-white p-6 text-center text-slate-500 shadow">
+          Loading workspaces...
+        </div>
       )}
 
-      {/* Board */}
-      {loading ? (
-        <p className="text-slate-500">
-          Loading tasks...
-        </p>
-      ) : (
-        <DragDropContext onDragEnd={handleDragEnd}>
+      {/* NO WORKSPACE FOUND */}
+      {!loading && workspaces.length === 0 && (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center shadow-sm">
 
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-
-            {STATUSES.map(status => (
-              <KanbanColumn
-                key={status}
-                title={status}
-                tasks={groupedTasks(status)}
-                color={
-                  status === "Pending"
-                    ? "bg-yellow-400"
-                    : status === "Processing"
-                    ? "bg-blue-500"
-                    : "bg-green-500"
-                }
-              />
-            ))}
-
+          <div className="mb-3 text-5xl">
+            📁
           </div>
 
-        </DragDropContext>
+          <h2 className="text-xl font-bold text-slate-800">
+            No workspace found
+          </h2>
+
+          <p className="mx-auto mt-2 max-w-md text-slate-500">
+            You need to create a workspace before adding tasks.
+            Create your first workspace using the workspace API
+            in Postman.
+          </p>
+
+          <p className="mt-4 rounded-lg bg-slate-100 p-3 text-sm text-slate-600">
+            POST http://localhost:5000/api/workspaces
+          </p>
+
+        </div>
       )}
 
-      {/* Task Modal */}
-      {showModal && (
+      {/* WORKSPACE SELECTED */}
+      {selectedWorkspaceId && (
+        <>
+          {/* TASK MOVEMENT ERROR */}
+          {moveError && (
+            <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+              {moveError}
+            </div>
+          )}
+
+          {/* TASK FETCH ERROR */}
+          {error && (
+            <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+              {error}
+            </div>
+          )}
+
+          {/* TASK LOADING */}
+          {loading ? (
+            <div className="rounded-lg bg-white p-6 text-center text-slate-500 shadow">
+              Loading tasks...
+            </div>
+          ) : (
+            /* KANBAN BOARD */
+            <DragDropContext onDragEnd={handleDragEnd}>
+
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+
+                {STATUSES.map((status) => (
+                  <KanbanColumn
+                    key={status}
+                    title={status}
+                    tasks={groupedTasks(status)}
+                    color={
+                      status === "Pending"
+                        ? "bg-yellow-400"
+                        : status === "Processing"
+                        ? "bg-blue-500"
+                        : "bg-green-500"
+                    }
+                  />
+                ))}
+
+              </div>
+
+            </DragDropContext>
+          )}
+        </>
+      )}
+
+      {/* TASK CREATION MODAL */}
+      {showModal && selectedWorkspaceId && (
         <TaskModal
           onClose={() => setShowModal(false)}
         />

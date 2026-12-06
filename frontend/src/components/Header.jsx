@@ -30,6 +30,12 @@ function Header() {
         >
           Logout
         </button>
+        <button
+  onClick={() => navigate("/analytics")}
+  className="px-4 py-2 rounded bg-blue-600 text-white"
+>
+  Analytics
+</button>
       </div>
     </header>
   );
