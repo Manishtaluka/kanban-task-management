@@ -1,17 +1,18 @@
-
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "../../services/api";
 
-// Fetch all workspaces
+// Fetch workspaces
 export const fetchWorkspaces = createAsyncThunk(
   "tasks/fetchWorkspaces",
   async (_, { rejectWithValue }) => {
     try {
       const response = await api.get("/workspaces");
-      return response.data;
+
+      return response.data.workspaces ?? response.data;
     } catch (error) {
       return rejectWithValue(
-        error.response?.data?.message || "Failed to fetch workspaces"
+        error.response?.data?.message ||
+        "Unable to fetch workspaces"
       );
     }
   }
@@ -25,10 +26,12 @@ export const fetchTasks = createAsyncThunk(
       const response = await api.get(
         `/workspaces/${workspaceId}/tasks`
       );
-      return response.data;
+
+      return response.data.tasks ?? response.data;
     } catch (error) {
       return rejectWithValue(
-        error.response?.data?.message || "Failed to fetch tasks"
+        error.response?.data?.message ||
+        "Unable to fetch tasks"
       );
     }
   }
@@ -40,10 +43,12 @@ export const createTask = createAsyncThunk(
   async (taskData, { rejectWithValue }) => {
     try {
       const response = await api.post("/tasks", taskData);
+
       return response.data.task;
     } catch (error) {
       return rejectWithValue(
-        error.response?.data?.message || "Failed to create task"
+        error.response?.data?.message ||
+        "Unable to create task"
       );
     }
   }
@@ -54,11 +59,16 @@ export const updateTask = createAsyncThunk(
   "tasks/updateTask",
   async ({ id, updates }, { rejectWithValue }) => {
     try {
-      const response = await api.put(`/tasks/${id}`, updates);
+      const response = await api.put(
+        `/tasks/${id}`,
+        updates
+      );
+
       return response.data.task;
     } catch (error) {
       return rejectWithValue(
-        error.response?.data?.message || "Failed to update task"
+        error.response?.data?.message ||
+        "Unable to update task"
       );
     }
   }
@@ -70,41 +80,49 @@ export const deleteTask = createAsyncThunk(
   async (id, { rejectWithValue }) => {
     try {
       await api.delete(`/tasks/${id}`);
+
       return id;
     } catch (error) {
       return rejectWithValue(
-        error.response?.data?.message || "Failed to delete task"
+        error.response?.data?.message ||
+        "Unable to delete task"
       );
     }
   }
 );
 
+// Initial Redux state
+const initialState = {
+  tasks: [],
+  workspaces: [],
+  selectedWorkspaceId: null,
+  loading: false,
+  error: null
+};
+
+// Task slice
 const taskSlice = createSlice({
   name: "tasks",
-
-  initialState: {
-    tasks: [],
-    workspaces: [],
-    selectedWorkspaceId: null,
-    loading: false,
-    error: null
-  },
+  initialState,
 
   reducers: {
+
     // Select workspace
-    setSelectedWorkspace: (state, action) => {
+    setSelectedWorkspace(state, action) {
       state.selectedWorkspaceId = action.payload;
+      state.tasks = [];
+      state.error = null;
     },
 
-    // Replace tasks
-    setTasks: (state, action) => {
+    // Set complete task list
+    setTasks(state, action) {
       state.tasks = action.payload;
     },
 
-    // Add task received through Socket.io
-    addTaskFromSocket: (state, action) => {
+    // Add task received from Socket.IO
+    addTaskFromSocket(state, action) {
       const exists = state.tasks.some(
-        (task) => task.id === action.payload.id
+        task => task.id === action.payload.id
       );
 
       if (!exists) {
@@ -112,10 +130,10 @@ const taskSlice = createSlice({
       }
     },
 
-    // Update task received through Socket.io
-    updateTaskFromSocket: (state, action) => {
+    // Update task received from Socket.IO
+    updateTaskFromSocket(state, action) {
       const index = state.tasks.findIndex(
-        (task) => task.id === action.payload.id
+        task => task.id === action.payload.id
       );
 
       if (index !== -1) {
@@ -125,55 +143,62 @@ const taskSlice = createSlice({
       }
     },
 
-    // Delete task received through Socket.io
-    removeTaskFromSocket: (state, action) => {
+    // Remove task received from Socket.IO
+    removeTaskFromSocket(state, action) {
       state.tasks = state.tasks.filter(
-        (task) => task.id !== action.payload
+        task => task.id !== action.payload
       );
+    },
+
+    // Clear task data
+    clearTaskData(state) {
+      state.tasks = [];
+      state.workspaces = [];
+      state.selectedWorkspaceId = null;
+      state.error = null;
+      state.loading = false;
     }
+
   },
 
-  extraReducers: (builder) => {
+  extraReducers: builder => {
+
     builder
+
       // Fetch workspaces
-      .addCase(fetchWorkspaces.pending, (state) => {
+      .addCase(fetchWorkspaces.pending, state => {
         state.loading = true;
         state.error = null;
       })
+
       .addCase(fetchWorkspaces.fulfilled, (state, action) => {
         state.loading = false;
-
-        // Supports either an array or { workspaces: [] }
-        const workspaces = Array.isArray(action.payload)
-          ? action.payload
-          : action.payload.workspaces || [];
-
-        state.workspaces = workspaces;
+        state.workspaces = action.payload;
 
         if (
           !state.selectedWorkspaceId &&
-          workspaces.length > 0
+          action.payload.length > 0
         ) {
-          state.selectedWorkspaceId = workspaces[0].id;
+          state.selectedWorkspaceId = action.payload[0].id;
         }
       })
+
       .addCase(fetchWorkspaces.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
       })
 
       // Fetch tasks
-      .addCase(fetchTasks.pending, (state) => {
+      .addCase(fetchTasks.pending, state => {
         state.loading = true;
         state.error = null;
       })
+
       .addCase(fetchTasks.fulfilled, (state, action) => {
         state.loading = false;
-
-        state.tasks = Array.isArray(action.payload)
-          ? action.payload
-          : action.payload.tasks || [];
+        state.tasks = action.payload;
       })
+
       .addCase(fetchTasks.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
@@ -182,18 +207,26 @@ const taskSlice = createSlice({
       // Create task
       .addCase(createTask.fulfilled, (state, action) => {
         const exists = state.tasks.some(
-          (task) => task.id === action.payload.id
+          task => task.id === action.payload.id
         );
 
         if (!exists) {
           state.tasks.push(action.payload);
         }
+
+        state.error = null;
+      })
+
+      .addCase(createTask.rejected, (state, action) => {
+        state.error = action.payload;
       })
 
       // Update task
       .addCase(updateTask.fulfilled, (state, action) => {
+        if (!action.payload) return;
+
         const index = state.tasks.findIndex(
-          (task) => task.id === action.payload.id
+          task => task.id === action.payload.id
         );
 
         if (index !== -1) {
@@ -201,21 +234,33 @@ const taskSlice = createSlice({
         }
       })
 
+      .addCase(updateTask.rejected, (state, action) => {
+        state.error = action.payload;
+      })
+
       // Delete task
       .addCase(deleteTask.fulfilled, (state, action) => {
         state.tasks = state.tasks.filter(
-          (task) => task.id !== action.payload
+          task => task.id !== action.payload
         );
+      })
+
+      .addCase(deleteTask.rejected, (state, action) => {
+        state.error = action.payload;
       });
+
   }
 });
 
+// Export actions
 export const {
   setSelectedWorkspace,
   setTasks,
   addTaskFromSocket,
   updateTaskFromSocket,
-  removeTaskFromSocket
+  removeTaskFromSocket,
+  clearTaskData
 } = taskSlice.actions;
 
+// Export reducer
 export default taskSlice.reducer;

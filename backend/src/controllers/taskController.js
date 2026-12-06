@@ -1,36 +1,84 @@
 
+const { Prisma } = require("@prisma/client");
 const prisma = require("../config/db");
 
-// Valid task statuses
+// Valid values must match your Prisma enums.
 const VALID_STATUSES = ["Pending", "Processing", "Done"];
-
-// Valid task priorities
 const VALID_PRIORITIES = ["LOW", "MEDIUM", "HIGH"];
 
-// Reusable task relations
-const taskInclude = {
-  assignee: true,
+const TASK_INCLUDE = {
+  assignee: {
+    select: {
+      id: true,
+      email: true,
+    },
+  },
   subtasks: true,
   comments: {
     include: {
-      user: true
-    }
-  }
+      user: {
+        select: {
+          id: true,
+          email: true,
+        },
+      },
+    },
+    orderBy: {
+      createdAt: "asc",
+    },
+  },
 };
 
-// Socket.io helper
-const emitWorkspaceEvent = (req, event, data) => {
+// Socket.IO helper
+function emitToWorkspace(req, event, data, workspaceId) {
   const io = req.app.get("io");
 
-  if (io && req.workspaceId) {
-    io.to(`workspace_${req.workspaceId}`).emit(event, data);
+  if (io && workspaceId) {
+    io.to(`workspace_${workspaceId}`).emit(event, data);
   }
-};
+}
 
-// =====================================================
-// CREATE TASK
+// Validate due date
+function parseDueDate(value) {
+  if (value === null || value === "") {
+    return null;
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return undefined;
+  }
+
+  return date;
+}
+
+// Check whether a user belongs to a workspace
+async function isWorkspaceMember(userId, workspaceId) {
+  const membership = await prisma.workspaceMember.findUnique({
+    where: {
+      userId_workspaceId: {
+        userId,
+        workspaceId,
+      },
+    },
+  });
+
+  return Boolean(membership);
+}
+
+// Get task with all related information
+async function getCompleteTask(taskId) {
+  return prisma.task.findUnique({
+    where: { id: taskId },
+    include: TASK_INCLUDE,
+  });
+}
+
+// --------------------------------------------------
+// 1. CREATE TASK
 // POST /api/tasks
-// =====================================================
+// --------------------------------------------------
 
 const createTask = async (req, res) => {
   try {
@@ -39,14 +87,30 @@ const createTask = async (req, res) => {
       description,
       priority,
       dueDate,
-      assigneeId
+      workspaceId,
+      assigneeId,
     } = req.body;
-
-    const workspaceId = req.workspaceId;
 
     if (!title || !title.trim()) {
       return res.status(400).json({
-        message: "Task title is required"
+        message: "Task title is required",
+      });
+    }
+
+    if (!workspaceId) {
+      return res.status(400).json({
+        message: "Workspace ID is required",
+      });
+    }
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not a member of this workspace",
       });
     }
 
@@ -54,154 +118,208 @@ const createTask = async (req, res) => {
 
     if (!VALID_PRIORITIES.includes(taskPriority)) {
       return res.status(400).json({
-        message: "Invalid task priority"
+        message: "Invalid task priority",
       });
     }
 
-    // Check whether assignee belongs to workspace
-    if (assigneeId) {
-      const member = await prisma.workspaceMember.findUnique({
-        where: {
-          userId_workspaceId: {
-            userId: assigneeId,
-            workspaceId
-          }
-        }
-      });
+    const parsedDate =
+      dueDate === undefined ? null : parseDueDate(dueDate);
 
-      if (!member) {
+    if (parsedDate === undefined) {
+      return res.status(400).json({
+        message: "Invalid due date",
+      });
+    }
+
+    // Check that the assignee belongs to this workspace.
+    if (assigneeId) {
+      const assigneeIsMember = await isWorkspaceMember(
+        assigneeId,
+        workspaceId
+      );
+
+      if (!assigneeIsMember) {
         return res.status(400).json({
-          message: "Assignee is not a workspace member"
+          message: "Assignee is not a member of this workspace",
         });
       }
     }
 
-    // Find the next position in Pending column
-    const lastTask = await prisma.task.findFirst({
-      where: {
-        workspaceId,
-        status: "Pending"
+    const task = await prisma.$transaction(
+      async (tx) => {
+        const lastTask = await tx.task.findFirst({
+          where: {
+            workspaceId,
+            status: "Pending",
+          },
+          orderBy: {
+            order: "desc",
+          },
+        });
+
+        const nextOrder = lastTask ? lastTask.order + 1 : 0;
+
+        return tx.task.create({
+          data: {
+            title: title.trim(),
+            description: description || null,
+            priority: taskPriority,
+            dueDate: parsedDate,
+            status: "Pending",
+            order: nextOrder,
+            workspaceId,
+            assigneeId: assigneeId || null,
+          },
+          include: TASK_INCLUDE,
+        });
       },
-      orderBy: {
-        order: "desc"
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       }
-    });
+    );
 
-    const nextOrder = lastTask ? lastTask.order + 1 : 0;
-
-    const task = await prisma.task.create({
-      data: {
-        title: title.trim(),
-        description,
-        workspaceId,
-        status: "Pending",
-        priority: taskPriority,
-        dueDate: dueDate ? new Date(dueDate) : null,
-        order: nextOrder,
-        assigneeId: assigneeId || null
-      },
-      include: taskInclude
-    });
-
-    // REAL-TIME EVENT
-    emitWorkspaceEvent(req, "task_created", task);
+    emitToWorkspace(
+      req,
+      "task_created",
+      task,
+      workspaceId
+    );
 
     return res.status(201).json({
       message: "Task created successfully",
-      task
+      task,
     });
-
   } catch (error) {
     console.error("Create task error:", error);
 
+    if (error.code === "P2034" || error.code === "P2002") {
+      return res.status(409).json({
+        message: "Task position conflict. Please try again.",
+      });
+    }
+
     return res.status(500).json({
-      message: "Failed to create task"
+      message: "Failed to create task",
     });
   }
 };
 
-
-// =====================================================
-// GET ALL TASKS OF A WORKSPACE
+// --------------------------------------------------
+// 2. GET ALL TASKS IN A WORKSPACE
 // GET /api/workspaces/:id/tasks
-// =====================================================
+// --------------------------------------------------
 
 const getWorkspaceTasks = async (req, res) => {
   try {
-    const workspaceId = req.workspaceId;
+    const workspaceId = req.params.id;
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not a member of this workspace",
+      });
+    }
 
     const tasks = await prisma.task.findMany({
       where: {
-        workspaceId
+        workspaceId,
       },
-      include: taskInclude,
+      include: TASK_INCLUDE,
       orderBy: [
-        {
-          status: "asc"
-        },
-        {
-          order: "asc"
-        }
-      ]
+        { status: "asc" },
+        { order: "asc" },
+      ],
     });
 
     return res.status(200).json({
-      tasks
+      count: tasks.length,
+      tasks,
     });
-
   } catch (error) {
     console.error("Get workspace tasks error:", error);
 
     return res.status(500).json({
-      message: "Failed to fetch tasks"
+      message: "Failed to fetch tasks",
     });
   }
 };
 
-
-// =====================================================
-// GET SINGLE TASK
+// --------------------------------------------------
+// 3. GET SINGLE TASK
 // GET /api/tasks/:id
-// =====================================================
+// --------------------------------------------------
 
 const getTaskById = async (req, res) => {
   try {
+    const taskId = req.params.id;
+
     const task = await prisma.task.findUnique({
       where: {
-        id: req.task.id
+        id: taskId,
       },
-      include: taskInclude
+      include: TASK_INCLUDE,
     });
 
     if (!task) {
       return res.status(404).json({
-        message: "Task not found"
+        message: "Task not found",
       });
     }
 
-    return res.status(200).json({
-      task
-    });
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      task.workspaceId
+    );
 
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not allowed to access this task",
+      });
+    }
+
+    return res.status(200).json({ task });
   } catch (error) {
     console.error("Get task error:", error);
 
     return res.status(500).json({
-      message: "Failed to fetch task"
+      message: "Failed to fetch task",
     });
   }
 };
 
-
-// =====================================================
-// UPDATE TASK / MOVE TASK
+// --------------------------------------------------
+// 4. UPDATE TASK / MOVE TASK
 // PUT /api/tasks/:id
-// =====================================================
+// --------------------------------------------------
 
 const updateTask = async (req, res) => {
   try {
-    const taskId = req.task.id;
-    const workspaceId = req.workspaceId;
+    const taskId = req.params.id;
+
+    const existingTask = await prisma.task.findUnique({
+      where: { id: taskId },
+    });
+
+    if (!existingTask) {
+      return res.status(404).json({
+        message: "Task not found",
+      });
+    }
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      existingTask.workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not allowed to update this task",
+      });
+    }
 
     const {
       title,
@@ -209,27 +327,22 @@ const updateTask = async (req, res) => {
       status,
       priority,
       dueDate,
+      order,
       assigneeId,
-      order
     } = req.body;
 
-    const existingTask = await prisma.task.findUnique({
-      where: {
-        id: taskId
-      }
-    });
-
-    if (!existingTask) {
-      return res.status(404).json({
-        message: "Task not found"
+    if (title !== undefined && !title.trim()) {
+      return res.status(400).json({
+        message: "Task title cannot be empty",
       });
     }
 
-    const newStatus = status || existingTask.status;
-
-    if (!VALID_STATUSES.includes(newStatus)) {
+    if (
+      status !== undefined &&
+      !VALID_STATUSES.includes(status)
+    ) {
       return res.status(400).json({
-        message: "Invalid task status"
+        message: "Invalid task status",
       });
     }
 
@@ -238,483 +351,667 @@ const updateTask = async (req, res) => {
       !VALID_PRIORITIES.includes(priority)
     ) {
       return res.status(400).json({
-        message: "Invalid task priority"
+        message: "Invalid task priority",
       });
+    }
+
+    if (dueDate !== undefined) {
+      const parsedDate = parseDueDate(dueDate);
+
+      if (parsedDate === undefined) {
+        return res.status(400).json({
+          message: "Invalid due date",
+        });
+      }
     }
 
     if (assigneeId) {
-      const member = await prisma.workspaceMember.findUnique({
-        where: {
-          userId_workspaceId: {
-            userId: assigneeId,
-            workspaceId
-          }
-        }
-      });
+      const assigneeIsMember = await isWorkspaceMember(
+        assigneeId,
+        existingTask.workspaceId
+      );
 
-      if (!member) {
+      if (!assigneeIsMember) {
         return res.status(400).json({
-          message: "Assignee is not a workspace member"
+          message: "Assignee is not a member of this workspace",
         });
       }
     }
 
-    const updatedTask = await prisma.$transaction(async (tx) => {
+    const newStatus = status ?? existingTask.status;
 
-      // Get all tasks in the source column
-      const sourceTasks = await tx.task.findMany({
-        where: {
-          workspaceId,
-          status: existingTask.status
-        },
-        orderBy: {
-          order: "asc"
+    // Determine whether the task is being moved or reordered.
+    const positionChanged =
+      status !== undefined ||
+      order !== undefined;
+
+    const updatedTask = await prisma.$transaction(
+      async (tx) => {
+        const updateData = {};
+
+        if (title !== undefined) {
+          updateData.title = title.trim();
         }
-      });
 
-      // Get destination column tasks
-      const destinationTasks =
-        newStatus === existingTask.status
-          ? sourceTasks
-          : await tx.task.findMany({
-              where: {
-                workspaceId,
-                status: newStatus
-              },
-              orderBy: {
-                order: "asc"
-              }
-            });
+        if (description !== undefined) {
+          updateData.description = description;
+        }
 
-      // Remove moving task from source list
-      const sourceRemaining = sourceTasks.filter(
-        (task) => task.id !== taskId
-      );
+        if (priority !== undefined) {
+          updateData.priority = priority;
+        }
 
-      // Determine requested destination position
-      const requestedOrder =
-        order !== undefined
-          ? Number(order)
-          : newStatus === existingTask.status
-            ? existingTask.order
-            : destinationTasks.length;
+        if (dueDate !== undefined) {
+          updateData.dueDate = parseDueDate(dueDate);
+        }
 
-      const safeOrder = Math.max(
-        0,
-        Math.min(
-          Number.isFinite(requestedOrder)
-            ? requestedOrder
-            : destinationTasks.length,
-          newStatus === existingTask.status
-            ? sourceRemaining.length
-            : destinationTasks.length
-        )
-      );
+        if (assigneeId !== undefined) {
+          updateData.assigneeId = assigneeId || null;
+        }
 
-      // Build the destination list
-      const destinationRemaining =
-        newStatus === existingTask.status
-          ? sourceRemaining
-          : destinationTasks;
-
-      const finalDestination = [...destinationRemaining];
-
-      finalDestination.splice(safeOrder, 0, {
-        ...existingTask
-      });
-
-      // Temporarily assign unique negative positions.
-      // This avoids conflicts with @@unique([workspaceId, status, order]).
-      const affectedTasks = [
-        ...new Map(
-          [...sourceTasks, ...destinationTasks].map(
-            (task) => [task.id, task]
-          )
-        ).values()
-      ];
-
-      for (let i = 0; i < affectedTasks.length; i++) {
-        await tx.task.update({
-          where: {
-            id: affectedTasks[i].id
-          },
-          data: {
-            order: -(i + 1)
-          }
-        });
-      }
-
-      // Reindex source column if task moved to another status
-      if (newStatus !== existingTask.status) {
-        for (let i = 0; i < sourceRemaining.length; i++) {
-          await tx.task.update({
-            where: {
-              id: sourceRemaining[i].id
-            },
-            data: {
-              order: i
-            }
+        if (!positionChanged) {
+          return tx.task.update({
+            where: { id: taskId },
+            data: updateData,
+            include: TASK_INCLUDE,
           });
         }
-      }
 
-      // Update destination column and moving task
-      for (let i = 0; i < finalDestination.length; i++) {
-        const item = finalDestination[i];
+        const sourceStatus = existingTask.status;
 
-        const data = {
+        // Tasks in the source column, excluding the moving task.
+        const sourceTasks = await tx.task.findMany({
+          where: {
+            workspaceId: existingTask.workspaceId,
+            status: sourceStatus,
+            id: { not: taskId },
+          },
+          orderBy: { order: "asc" },
+        });
+
+        // Tasks already in the target column.
+        const targetTasks =
+          newStatus === sourceStatus
+            ? sourceTasks
+            : await tx.task.findMany({
+                where: {
+                  workspaceId: existingTask.workspaceId,
+                  status: newStatus,
+                },
+                orderBy: { order: "asc" },
+              });
+
+        // Build the final order.
+        const targetList = [...targetTasks];
+
+        const requestedOrder =
+          Number.isInteger(order) && order >= 0
+            ? order
+            : newStatus === sourceStatus
+              ? existingTask.order
+              : targetList.length;
+
+        const safeOrder = Math.min(
+          requestedOrder,
+          targetList.length
+        );
+
+        targetList.splice(safeOrder, 0, {
+          ...existingTask,
+          ...updateData,
           status: newStatus,
-          order: i
-        };
+        });
 
-        if (item.id === taskId) {
-          if (title !== undefined) {
-            data.title = title.trim();
-          }
+        // Move the task to a temporary negative position.
+        // This prevents unique position conflicts.
+        await tx.task.update({
+          where: { id: taskId },
+          data: {
+            ...updateData,
+            status: newStatus,
+            order: -1,
+          },
+        });
 
-          if (description !== undefined) {
-            data.description = description;
-          }
+        // Temporarily move all target tasks to negative positions.
+        // This is necessary when @@unique([workspaceId, status, order])
+        // exists in the Prisma schema.
+        for (let i = 0; i < targetTasks.length; i++) {
+          await tx.task.update({
+            where: { id: targetTasks[i].id },
+            data: {
+              order: -(i + 2),
+            },
+          });
+        }
 
-          if (priority !== undefined) {
-            data.priority = priority;
-          }
-
-          if (dueDate !== undefined) {
-            data.dueDate = dueDate ? new Date(dueDate) : null;
-          }
-
-          if (assigneeId !== undefined) {
-            data.assigneeId = assigneeId || null;
+        // Reindex the source column after removing the moving task.
+        if (sourceStatus !== newStatus) {
+          for (let i = 0; i < sourceTasks.length; i++) {
+            await tx.task.update({
+              where: { id: sourceTasks[i].id },
+              data: {
+                order: i,
+              },
+            });
           }
         }
 
-        await tx.task.update({
-          where: {
-            id: item.id
-          },
-          data
+        // Apply the final target-column positions.
+        for (let i = 0; i < targetList.length; i++) {
+          await tx.task.update({
+            where: { id: targetList[i].id },
+            data: {
+              order: i,
+            },
+          });
+        }
+
+        return tx.task.findUnique({
+          where: { id: taskId },
+          include: TASK_INCLUDE,
         });
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       }
+    );
 
-      return tx.task.findUnique({
-        where: {
-          id: taskId
-        },
-        include: taskInclude
-      });
-    });
-
-    // REAL-TIME EVENT
-    emitWorkspaceEvent(req, "task_updated", updatedTask);
+    emitToWorkspace(
+      req,
+      "task_updated",
+      updatedTask,
+      existingTask.workspaceId
+    );
 
     return res.status(200).json({
       message: "Task updated successfully",
-      task: updatedTask
+      task: updatedTask,
     });
-
   } catch (error) {
     console.error("Update task error:", error);
 
-    if (error.code === "P2002" || error.code === "P2034") {
+    if (error.code === "P2034" || error.code === "P2002") {
       return res.status(409).json({
-        message: "Task position conflict. Please try again."
+        message: "Task position conflict. Please try again.",
       });
     }
 
     return res.status(500).json({
-      message: "Failed to update task"
+      message: "Failed to update task",
     });
   }
 };
 
-
-// =====================================================
-// DELETE TASK
+// --------------------------------------------------
+// 5. DELETE TASK
 // DELETE /api/tasks/:id
-// =====================================================
+// --------------------------------------------------
 
 const deleteTask = async (req, res) => {
   try {
-    const task = req.task;
+    const taskId = req.params.id;
 
-    await prisma.$transaction(async (tx) => {
-
-      await tx.task.delete({
-        where: {
-          id: task.id
-        }
-      });
-
-      const remainingTasks = await tx.task.findMany({
-        where: {
-          workspaceId: req.workspaceId,
-          status: task.status
-        },
-        orderBy: {
-          order: "asc"
-        }
-      });
-
-      // Temporarily assign negative positions
-      for (let i = 0; i < remainingTasks.length; i++) {
-        await tx.task.update({
-          where: {
-            id: remainingTasks[i].id
-          },
-          data: {
-            order: -(i + 1)
-          }
-        });
-      }
-
-      // Reassign final positions
-      for (let i = 0; i < remainingTasks.length; i++) {
-        await tx.task.update({
-          where: {
-            id: remainingTasks[i].id
-          },
-          data: {
-            order: i
-          }
-        });
-      }
+    const existingTask = await prisma.task.findUnique({
+      where: { id: taskId },
     });
 
-    // REAL-TIME EVENT
-    emitWorkspaceEvent(req, "task_deleted", task.id);
+    if (!existingTask) {
+      return res.status(404).json({
+        message: "Task not found",
+      });
+    }
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      existingTask.workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not allowed to delete this task",
+      });
+    }
+
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.task.delete({
+          where: { id: taskId },
+        });
+
+        const remainingTasks = await tx.task.findMany({
+          where: {
+            workspaceId: existingTask.workspaceId,
+            status: existingTask.status,
+          },
+          orderBy: {
+            order: "asc",
+          },
+        });
+
+        // First move positions to temporary negative values.
+        for (let i = 0; i < remainingTasks.length; i++) {
+          await tx.task.update({
+            where: { id: remainingTasks[i].id },
+            data: {
+              order: -(i + 1),
+            },
+          });
+        }
+
+        // Then assign continuous positions.
+        for (let i = 0; i < remainingTasks.length; i++) {
+          await tx.task.update({
+            where: { id: remainingTasks[i].id },
+            data: {
+              order: i,
+            },
+          });
+        }
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      }
+    );
+
+    emitToWorkspace(
+      req,
+      "task_deleted",
+      { id: taskId },
+      existingTask.workspaceId
+    );
 
     return res.status(200).json({
-      message: "Task deleted successfully"
+      message: "Task deleted successfully",
+      id: taskId,
     });
-
   } catch (error) {
     console.error("Delete task error:", error);
 
+    if (error.code === "P2034" || error.code === "P2002") {
+      return res.status(409).json({
+        message: "Task position conflict. Please try again.",
+      });
+    }
+
     return res.status(500).json({
-      message: "Failed to delete task"
+      message: "Failed to delete task",
     });
   }
 };
 
-
-// =====================================================
-// CREATE SUBTASK
+// --------------------------------------------------
+// 6. CREATE SUBTASK
 // POST /api/tasks/:id/subtasks
-// =====================================================
+// --------------------------------------------------
 
 const createSubtask = async (req, res) => {
   try {
+    const taskId = req.params.id;
     const { title } = req.body;
 
     if (!title || !title.trim()) {
       return res.status(400).json({
-        message: "Subtask title is required"
+        message: "Subtask title is required",
+      });
+    }
+
+    const task = await prisma.task.findUnique({
+      where: { id: taskId },
+    });
+
+    if (!task) {
+      return res.status(404).json({
+        message: "Task not found",
+      });
+    }
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      task.workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not allowed to access this task",
       });
     }
 
     const subtask = await prisma.subtask.create({
       data: {
         title: title.trim(),
-        taskId: req.task.id
-      }
+        taskId,
+      },
     });
+
+    // Send the refreshed task to all workspace members.
+    const refreshedTask = await getCompleteTask(taskId);
+
+    emitToWorkspace(
+      req,
+      "task_updated",
+      refreshedTask,
+      task.workspaceId
+    );
 
     return res.status(201).json({
       message: "Subtask created successfully",
-      subtask
+      subtask,
     });
-
   } catch (error) {
     console.error("Create subtask error:", error);
 
     return res.status(500).json({
-      message: "Failed to create subtask"
+      message: "Failed to create subtask",
     });
   }
 };
 
-
-// =====================================================
-// UPDATE SUBTASK
+// --------------------------------------------------
+// 7. UPDATE SUBTASK
 // PUT /api/tasks/:taskId/subtasks/:subtaskId
-// =====================================================
+// --------------------------------------------------
 
 const updateSubtask = async (req, res) => {
   try {
-    const { subtaskId } = req.params;
-    const { title, completed } = req.body;
+    const { taskId, subtaskId } = req.params;
+    const { title, isCompleted } = req.body;
+
+    const task = await prisma.task.findUnique({
+      where: { id: taskId },
+    });
+
+    if (!task) {
+      return res.status(404).json({
+        message: "Task not found",
+      });
+    }
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      task.workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not allowed to access this task",
+      });
+    }
 
     const existingSubtask = await prisma.subtask.findFirst({
       where: {
         id: subtaskId,
-        taskId: req.task.id
-      }
+        taskId,
+      },
     });
 
     if (!existingSubtask) {
       return res.status(404).json({
-        message: "Subtask not found"
+        message: "Subtask not found",
       });
     }
 
-    const data = {};
-
-    if (title !== undefined) {
-      if (!title.trim()) {
-        return res.status(400).json({
-          message: "Subtask title cannot be empty"
-        });
-      }
-
-      data.title = title.trim();
+    if (title !== undefined && !title.trim()) {
+      return res.status(400).json({
+        message: "Subtask title cannot be empty",
+      });
     }
 
-    if (completed !== undefined) {
-      data.completed = completed;
+    if (
+      isCompleted !== undefined &&
+      typeof isCompleted !== "boolean"
+    ) {
+      return res.status(400).json({
+        message: "isCompleted must be a boolean",
+      });
+    }
+
+    const updateData = {};
+
+    if (title !== undefined) {
+      updateData.title = title.trim();
+    }
+
+    if (isCompleted !== undefined) {
+      updateData.isCompleted = isCompleted;
     }
 
     const subtask = await prisma.subtask.update({
-      where: {
-        id: subtaskId
-      },
-      data
+      where: { id: subtaskId },
+      data: updateData,
     });
+
+    const refreshedTask = await getCompleteTask(taskId);
+
+    emitToWorkspace(
+      req,
+      "task_updated",
+      refreshedTask,
+      task.workspaceId
+    );
 
     return res.status(200).json({
       message: "Subtask updated successfully",
-      subtask
+      subtask,
     });
-
   } catch (error) {
     console.error("Update subtask error:", error);
 
     return res.status(500).json({
-      message: "Failed to update subtask"
+      message: "Failed to update subtask",
     });
   }
 };
 
-
-// =====================================================
-// DELETE SUBTASK
+// --------------------------------------------------
+// 8. DELETE SUBTASK
 // DELETE /api/tasks/:taskId/subtasks/:subtaskId
-// =====================================================
+// --------------------------------------------------
 
 const deleteSubtask = async (req, res) => {
   try {
-    const { subtaskId } = req.params;
+    const { taskId, subtaskId } = req.params;
+
+    const task = await prisma.task.findUnique({
+      where: { id: taskId },
+    });
+
+    if (!task) {
+      return res.status(404).json({
+        message: "Task not found",
+      });
+    }
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      task.workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not allowed to access this task",
+      });
+    }
 
     const existingSubtask = await prisma.subtask.findFirst({
       where: {
         id: subtaskId,
-        taskId: req.task.id
-      }
+        taskId,
+      },
     });
 
     if (!existingSubtask) {
       return res.status(404).json({
-        message: "Subtask not found"
+        message: "Subtask not found",
       });
     }
 
     await prisma.subtask.delete({
       where: {
-        id: subtaskId
-      }
+        id: subtaskId,
+      },
     });
+
+    const refreshedTask = await getCompleteTask(taskId);
+
+    emitToWorkspace(
+      req,
+      "task_updated",
+      refreshedTask,
+      task.workspaceId
+    );
 
     return res.status(200).json({
-      message: "Subtask deleted successfully"
+      message: "Subtask deleted successfully",
     });
-
   } catch (error) {
     console.error("Delete subtask error:", error);
 
     return res.status(500).json({
-      message: "Failed to delete subtask"
+      message: "Failed to delete subtask",
     });
   }
 };
 
-
-// =====================================================
-// CREATE COMMENT
+// --------------------------------------------------
+// 9. CREATE COMMENT
 // POST /api/tasks/:id/comments
-// =====================================================
+// --------------------------------------------------
 
 const createComment = async (req, res) => {
   try {
+    const taskId = req.params.id;
     const { content } = req.body;
 
     if (!content || !content.trim()) {
       return res.status(400).json({
-        message: "Comment cannot be empty"
+        message: "Comment content is required",
+      });
+    }
+
+    const task = await prisma.task.findUnique({
+      where: { id: taskId },
+    });
+
+    if (!task) {
+      return res.status(404).json({
+        message: "Task not found",
+      });
+    }
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      task.workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not allowed to comment on this task",
       });
     }
 
     const comment = await prisma.comment.create({
       data: {
         content: content.trim(),
-        taskId: req.task.id,
-        userId: req.user.id
+        userId: req.user.id,
+        taskId,
       },
       include: {
-        user: true
-      }
+        user: {
+          select: {
+            id: true,
+            email: true,
+          },
+        },
+      },
     });
+
+    emitToWorkspace(
+      req,
+      "comment_created",
+      {
+        taskId,
+        comment,
+      },
+      task.workspaceId
+    );
 
     return res.status(201).json({
       message: "Comment added successfully",
-      comment
+      comment,
     });
-
   } catch (error) {
     console.error("Create comment error:", error);
 
     return res.status(500).json({
-      message: "Failed to add comment"
+      message: "Failed to add comment",
     });
   }
 };
 
-
-// =====================================================
-// GET COMMENTS
+// --------------------------------------------------
+// 10. GET TASK COMMENTS
 // GET /api/tasks/:id/comments
-// =====================================================
+// --------------------------------------------------
 
-const getComments = async (req, res) => {
+const getTaskComments = async (req, res) => {
   try {
+    const taskId = req.params.id;
+
+    const task = await prisma.task.findUnique({
+      where: { id: taskId },
+    });
+
+    if (!task) {
+      return res.status(404).json({
+        message: "Task not found",
+      });
+    }
+
+    const isMember = await isWorkspaceMember(
+      req.user.id,
+      task.workspaceId
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "You are not allowed to view these comments",
+      });
+    }
+
     const comments = await prisma.comment.findMany({
       where: {
-        taskId: req.task.id
+        taskId,
       },
       include: {
-        user: true
+        user: {
+          select: {
+            id: true,
+            email: true,
+          },
+        },
       },
       orderBy: {
-        createdAt: "asc"
-      }
+        createdAt: "asc",
+      },
     });
 
     return res.status(200).json({
-      comments
+      count: comments.length,
+      comments,
     });
-
   } catch (error) {
     console.error("Get comments error:", error);
 
     return res.status(500).json({
-      message: "Failed to fetch comments"
+      message: "Failed to fetch comments",
     });
   }
 };
 
-
-// =====================================================
+// --------------------------------------------------
 // EXPORT ALL CONTROLLERS
-// =====================================================
+// --------------------------------------------------
 
 module.exports = {
   createTask,
@@ -722,11 +1019,9 @@ module.exports = {
   getTaskById,
   updateTask,
   deleteTask,
-
   createSubtask,
   updateSubtask,
   deleteSubtask,
-
   createComment,
-  getComments
+  getTaskComments,
 };
