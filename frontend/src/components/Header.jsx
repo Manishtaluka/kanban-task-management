@@ -1,13 +1,14 @@
 
-import { useDispatch, useSelector } from "react-redux";
-import { logout } from "../features/auth/authSlice";
 import { useNavigate } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
 
-export default function Header() {
-  const dispatch = useDispatch();
+import { logout } from "../features/auth/authSlice";
+
+function Header() {
   const navigate = useNavigate();
+  const dispatch = useDispatch();
 
-  const user = useSelector(state => state.auth.user);
+  const user = useSelector((state) => state.auth.user);
 
   const handleLogout = () => {
     dispatch(logout());
@@ -15,19 +16,17 @@ export default function Header() {
   };
 
   return (
-    <header className="flex items-center justify-between border-b bg-white px-6 py-4">
-      <h1 className="text-xl font-bold text-indigo-600">
-        TaskFlow
+    <header className="flex items-center justify-between bg-white px-6 py-4 shadow">
+      <h1 className="text-xl font-bold text-blue-600">
+        Task Management
       </h1>
 
       <div className="flex items-center gap-4">
-        <span className="hidden text-sm text-slate-600 sm:block">
-          {user?.email}
-        </span>
+        <span>{user?.email}</span>
 
         <button
           onClick={handleLogout}
-          className="rounded-lg bg-red-50 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-100"
+          className="rounded bg-red-500 px-4 py-2 text-white hover:bg-red-600"
         >
           Logout
         </button>
@@ -35,3 +34,5 @@ export default function Header() {
     </header>
   );
 }
+
+export default Header;

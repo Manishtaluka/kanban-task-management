@@ -14,18 +14,24 @@ const checkWorkspaceAccess = async (req, res, next) => {
       });
     }
 
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({
+        message: "Authentication required"
+      });
+    }
+
     const membership = await prisma.workspaceMember.findUnique({
       where: {
         userId_workspaceId: {
           userId: req.user.id,
-          workspaceId
+          workspaceId: workspaceId
         }
       }
     });
 
     if (!membership) {
       return res.status(403).json({
-        message: "You do not have access to this workspace"
+        message: "You are not a member of this workspace"
       });
     }
 
@@ -33,12 +39,11 @@ const checkWorkspaceAccess = async (req, res, next) => {
     req.workspaceRole = membership.role;
 
     next();
-
   } catch (error) {
-    console.error(error);
+    console.error("Workspace middleware error:", error);
 
-    res.status(500).json({
-      message: "Workspace authorization failed"
+    return res.status(500).json({
+      message: "Workspace access check failed"
     });
   }
 };

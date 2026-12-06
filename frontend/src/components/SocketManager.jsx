@@ -7,7 +7,7 @@ import socket from "../services/socket";
 import {
   addTaskFromSocket,
   updateTaskFromSocket,
-  removeTaskFromSocket
+  removeTaskFromSocket,
 } from "../features/tasks/taskSlice";
 
 function SocketManager() {
@@ -20,70 +20,51 @@ function SocketManager() {
   );
 
   useEffect(() => {
-    if (!token || !workspaceId) {
-      socket.disconnect();
-      return;
-    }
+    if (!token || !workspaceId) return;
 
-    // Connect to backend
-    socket.auth = {
-      token
-    };
+    // Authenticate the socket connection.
+    socket.auth = { token };
 
-    socket.connect();
-
-    // Join selected workspace after connection
     const joinWorkspace = () => {
       socket.emit("join_workspace", workspaceId, (response) => {
         if (!response?.success) {
-          console.error(
-            "Unable to join workspace:",
-            response?.message
-          );
+          console.error("Workspace join failed:", response?.message);
+        } else {
+          console.log("Joined workspace:", workspaceId);
         }
       });
     };
 
-    // Listen for task creation
     const handleTaskCreated = (task) => {
       dispatch(addTaskFromSocket(task));
     };
 
-    // Listen for task updates
     const handleTaskUpdated = (task) => {
       dispatch(updateTaskFromSocket(task));
     };
 
-    // Listen for task deletion
-    const handleTaskDeleted = (taskId) => {
-      dispatch(removeTaskFromSocket(taskId));
+    const handleTaskDeleted = ({ id }) => {
+      dispatch(removeTaskFromSocket(id));
     };
 
     socket.on("connect", joinWorkspace);
 
     socket.on("task_created", handleTaskCreated);
-
     socket.on("task_updated", handleTaskUpdated);
-
     socket.on("task_deleted", handleTaskDeleted);
 
-    // Handle already-connected socket
-    if (socket.connected) {
-      joinWorkspace();
-    }
+    socket.connect();
 
-    // Cleanup listeners and connection
+    // Cleanup when workspace changes or user logs out.
     return () => {
-      socket.emit("leave_workspace", workspaceId);
-
       socket.off("connect", joinWorkspace);
+
       socket.off("task_created", handleTaskCreated);
       socket.off("task_updated", handleTaskUpdated);
       socket.off("task_deleted", handleTaskDeleted);
 
       socket.disconnect();
     };
-
   }, [token, workspaceId, dispatch]);
 
   return null;

@@ -1,16 +1,10 @@
 
 const express = require("express");
-
 const router = express.Router();
 
-const authenticateToken =
-  require("../middleware/authMiddleware");
-
-const checkWorkspaceAccess =
-  require("../middleware/workspaceMiddleware");
-
-const checkTaskAccess =
-  require("../middleware/taskAccessMiddleware");
+const authenticateToken = require("../middleware/authMiddleware");
+const checkWorkspaceAccess = require("../middleware/workspaceMiddleware");
+const checkTaskAccess = require("../middleware/taskAccessMiddleware");
 
 const {
   createTask,
@@ -21,73 +15,36 @@ const {
   updateSubtask,
   deleteSubtask,
   createComment,
-  getComments
+  getTaskComments
 } = require("../controllers/taskController");
 
-// Require JWT for all task APIs
 router.use(authenticateToken);
 
 // CREATE TASK
-router.post(
-  "/",
-  checkWorkspaceAccess,
-  createTask
-);
+router.post("/", checkWorkspaceAccess, createTask);
 
-// GET INDIVIDUAL TASK
-router.get(
-  "/:id",
-  checkTaskAccess,
-  getTaskById
-);
+// GET TASK
+router.get("/:id", checkTaskAccess, getTaskById);
 
 // UPDATE TASK
-router.put(
-  "/:id",
-  checkTaskAccess,
-  updateTask
-);
+router.put("/:id", checkTaskAccess, updateTask);
 
 // DELETE TASK
-router.delete(
-  "/:id",
-  checkTaskAccess,
-  deleteTask
-);
+router.delete("/:id", checkTaskAccess, deleteTask);
 
 // CREATE SUBTASK
-router.post(
-  "/:id/subtasks",
-  checkTaskAccess,
-  createSubtask
-);
+router.post("/:id/subtasks", checkTaskAccess, createSubtask);
 
 // UPDATE SUBTASK
-router.put(
-  "/:taskId/subtasks/:subtaskId",
-  checkTaskAccess,
-  updateSubtask
-);
+router.put("/:taskId/subtasks/:subtaskId", checkTaskAccess, updateSubtask);
 
 // DELETE SUBTASK
-router.delete(
-  "/:taskId/subtasks/:subtaskId",
-  checkTaskAccess,
-  deleteSubtask
-);
+router.delete("/:taskId/subtasks/:subtaskId", checkTaskAccess, deleteSubtask);
 
 // CREATE COMMENT
-router.post(
-  "/:id/comments",
-  checkTaskAccess,
-  createComment
-);
+router.post("/:id/comments", checkTaskAccess, createComment);
 
 // GET COMMENTS
-router.get(
-  "/:id/comments",
-  checkTaskAccess,
-  getComments
-);
+router.get("/:id/comments", checkTaskAccess, getTaskComments);
 
 module.exports = router;

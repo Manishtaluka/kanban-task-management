@@ -5,12 +5,20 @@ const checkTaskAccess = async (req, res, next) => {
   try {
     const taskId = req.params.taskId || req.params.id;
 
+    if (!taskId) {
+      return res.status(400).json({
+        message: "Task ID is required"
+      });
+    }
+
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({
+        message: "Authentication required"
+      });
+    }
+
     const task = await prisma.task.findUnique({
-      where: { id: taskId },
-      select: {
-        id: true,
-        workspaceId: true
-      }
+      where: { id: taskId }
     });
 
     if (!task) {
@@ -39,12 +47,11 @@ const checkTaskAccess = async (req, res, next) => {
     req.workspaceRole = membership.role;
 
     next();
-
   } catch (error) {
-    console.error(error);
+    console.error("Task access middleware error:", error);
 
-    res.status(500).json({
-      message: "Task authorization failed"
+    return res.status(500).json({
+      message: "Task access check failed"
     });
   }
 };
