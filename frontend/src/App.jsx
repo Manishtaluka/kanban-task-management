@@ -9,6 +9,7 @@ import Board from "./pages/Board";
 
 import Header from "./components/Header";
 import SocketManager from "./components/SocketManager";
+import Analytics from "./pages/Analytics";
 
 function ProtectedRoute({ children }) {
   const token = useSelector((state) => state.auth.token);
@@ -41,6 +42,14 @@ function App() {
           </ProtectedRoute>
         }
       />
+      <Route
+  path="/analytics"
+  element={
+    <ProtectedRoute>
+      <Analytics />
+    </ProtectedRoute>
+  }
+/>
 
       <Route
         path="/board"
