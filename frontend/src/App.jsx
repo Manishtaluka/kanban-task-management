@@ -1,34 +1,80 @@
-function App() {
-  return (
-    <div className="min-h-screen bg-slate-100 p-8">
-      <h1 className="text-3xl font-bold text-slate-800">
-        Kanban Task Management
-      </h1>
 
-      <p className="mt-2 text-slate-500">
-        Manage your team's workflow efficiently.
-      </p>
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate
+} from "react-router-dom";
 
-      <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-3">
+import { useSelector } from "react-redux";
 
-        {["Pending", "Processing", "Done"].map((status) => (
-          <div
-            key={status}
-            className="min-h-80 rounded-xl bg-white p-5 shadow-sm"
-          >
-            <h2 className="text-xl font-semibold text-slate-700">
-              {status}
-            </h2>
+import Login from "./pages/Login";
+import Register from "./pages/Register";
+import Dashboard from "./pages/Dashboard";
+import Board from "./pages/Board";
 
-            <p className="mt-3 text-sm text-slate-400">
-              No tasks available
-            </p>
-          </div>
-        ))}
+function ProtectedRoute({ children }) {
+  const token = useSelector(state => state.auth.token);
 
-      </div>
-    </div>
-  );
+  return token
+    ? children
+    : <Navigate to="/login" replace />;
 }
 
-export default App;
+export default function App() {
+  const token = useSelector(state => state.auth.token);
+
+  return (
+    <BrowserRouter>
+      <Routes>
+
+        <Route
+          path="/login"
+          element={
+            token
+              ? <Navigate to="/dashboard" replace />
+              : <Login />
+          }
+        />
+
+        <Route
+          path="/register"
+          element={
+            token
+              ? <Navigate to="/dashboard" replace />
+              : <Register />
+          }
+        />
+
+        <Route
+          path="/dashboard"
+          element={
+            <ProtectedRoute>
+              <Dashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/board"
+          element={
+            <ProtectedRoute>
+              <Board />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/"
+          element={
+            <Navigate
+              to={token ? "/dashboard" : "/login"}
+              replace
+            />
+          }
+        />
+
+      </Routes>
+    </BrowserRouter>
+  );
+}
