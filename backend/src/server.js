@@ -2,6 +2,8 @@ const express = require("express");
 const cors = require("cors");
 const http = require("http");
 const { Server } = require("socket.io");
+const authRoutes = require("./routes/authRoutes");
+const workspaceRoutes = require("./routes/workspaceRoutes");
 require("dotenv").config();
 
 const prisma = require("./config/db");
@@ -21,7 +23,9 @@ const io = new Server(server, {
     methods: ["GET", "POST", "PUT", "DELETE"]
   }
 });
+app.use("/api/auth", authRoutes);
 
+app.use("/api/workspaces", workspaceRoutes);
 app.get("/", (req, res) => {
   res.json({
     message: "Kanban Task Management API is running!"
