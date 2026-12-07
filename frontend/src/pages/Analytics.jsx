@@ -24,7 +24,7 @@ const COLORS = ["#F59E0B", "#3B82F6", "#16A34A"];
 
 function StatCard({ title, value, icon, color }) {
   return (
-    <div className="bg-white rounded-xl shadow p-5">
+    <div className="bg-blue-100 rounded-xl shadow p-5">
       <div className="flex justify-between items-center">
         <p className="text-gray-500">{title}</p>
         <span className={`text-xl ${color}`}>{icon}</span>
@@ -78,7 +78,7 @@ function Analytics() {
               Workspace Analytics
             </h1>
             <p className="text-gray-500 mt-1">
-              Monitor your team's productivity
+              Monitor our team's productivity
             </p>
           </div>
 
@@ -146,7 +146,7 @@ function Analytics() {
         {/* Charts */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
-          <div className="bg-white p-6 rounded-xl shadow">
+          <div className="bg-pink-100 p-6 rounded-xl shadow">
             <h2 className="font-semibold text-lg mb-4">
               Tasks by Status
             </h2>
@@ -178,7 +178,7 @@ function Analytics() {
             </div>
           </div>
 
-          <div className="bg-white p-6 rounded-xl shadow">
+          <div className="bg-yellow-100 p-6 rounded-xl shadow">
             <h2 className="font-semibold text-lg mb-4">
               Tasks by Priority
             </h2>

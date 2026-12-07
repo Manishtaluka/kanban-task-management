@@ -13,7 +13,7 @@ export default function KanbanColumn({ title, tasks, color }) {
           </h2>
         </div>
 
-        <span className="rounded-full bg-white px-3 py-1 text-sm text-slate-500">
+        <span className="rounded-full bg-pink-200 px-3 py-1 text-sm text-slate-500">
           {tasks.length}
         </span>
       </div>

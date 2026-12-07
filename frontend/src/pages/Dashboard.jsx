@@ -90,26 +90,26 @@ function Dashboard() {
       {/* Statistics */}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-4">
 
-        <div className="rounded-lg bg-white p-5 shadow">
+        <div className="rounded-lg bg-pink-100 p-5 shadow">
           <h2 className="text-gray-500">Total Tasks</h2>
           <p className="mt-2 text-3xl font-bold">{totalTasks}</p>
         </div>
 
-        <div className="rounded-lg bg-white p-5 shadow">
+        <div className="rounded-lg bg-yellow-100 p-5 shadow">
           <h2 className="text-gray-500">Pending</h2>
           <p className="mt-2 text-3xl font-bold text-yellow-600">
             {pendingTasks}
           </p>
         </div>
 
-        <div className="rounded-lg bg-white p-5 shadow">
+        <div className="rounded-lg bg-blue-100 p-5 shadow">
           <h2 className="text-gray-500">Processing</h2>
           <p className="mt-2 text-3xl font-bold text-blue-600">
             {processingTasks}
           </p>
         </div>
 
-        <div className="rounded-lg bg-white p-5 shadow">
+        <div className="rounded-lg bg-green-100 p-5 shadow">
           <h2 className="text-gray-500">Completed</h2>
           <p className="mt-2 text-3xl font-bold text-green-600">
             {completedTasks}
